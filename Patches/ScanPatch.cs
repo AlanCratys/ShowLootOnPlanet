@@ -21,14 +21,12 @@ namespace ShowLootOnPlanet.Patches
         [HarmonyPatch(typeof(HUDManager), "PingScan_performed")]
         private static void OnScan(HUDManager __instance, InputAction.CallbackContext context)
         {
-            if (GameNetworkManager.Instance.localPlayerController == null)
+            if (!GameNetworkManager.Instance || !GameNetworkManager.Instance.localPlayerController)
                 return;
             /*if (GameNetworkManager.Instance.localPlayerController.isInHangarShipRoom)
                 return;*/
             if (PlanetModBase.logging.Value)
                 PlanetModBase.log.LogInfo("SCAN!");
-            if (!counter)
-                CopyValueCounter();
 
             // OLD CODE:
 
@@ -72,27 +70,42 @@ namespace ShowLootOnPlanet.Patches
             }
 
             if (objectsOutside > 0) {
+                if (!counter || !textMesh)
+                {
+                    if (counter)
+                        Object.Destroy(counter);
+                    counter = null;
+                    textMesh = null;
+                    CopyValueCounter();
+                    if (!counter)
+                        return;
+                }
                 DisplayTime = PlanetModBase.lifetime.Value;
                 StyleText();
                 textMesh.text = $"MOON: ${outsideValue:F0} (" + objectsOutside + ")";
                 
                 displayLeft = DisplayTime;
                 if (!counter.activeSelf)
-                    GameNetworkManager.Instance.StartCoroutine(PlanetLoot());
+                    GameNetworkManager.Instance.StartCoroutine(PlanetLoot(counter));
             }
 		}
 
-        private static IEnumerator PlanetLoot()
+        private static IEnumerator PlanetLoot(GameObject owner)
         {
-            counter.SetActive(true);
+            owner.SetActive(true);
             while (displayLeft > 0f)
             {
                 float time = displayLeft;
                 displayLeft = 0f;
                 yield return new WaitForSeconds(time);
+                // The network manager can outlive the HUD. Never consume a new scan's timer.
+                if (!owner || owner != counter)
+                    yield break;
             }
-            counter.SetActive(false);
-            Object.Destroy(counter);
+            counter = null;
+            textMesh = null;
+            owner.SetActive(false);
+            Object.Destroy(owner);
         }
 
         private static void StyleText()
@@ -137,15 +150,25 @@ namespace ShowLootOnPlanet.Patches
         private static void CopyValueCounter()
         {
             GameObject _counter = GameObject.Find("/Systems/UI/Canvas/IngamePlayerHUD/BottomMiddle/ValueCounter");
-            if (!counter)
+            if (!_counter)
+            {
                 if (PlanetModBase.logging.Value)
                     PlanetModBase.log.LogWarning("Failed to find ValueCounter object to copy!");
-            counter = Object.Instantiate(_counter.gameObject, _counter.transform.parent, false);
+                return;
+            }
+            counter = Object.Instantiate(_counter, _counter.transform.parent, false);
+            counter.SetActive(false);
             
             counter.transform.Translate(0f, 1f, 0f);
             Vector3 pos = counter.transform.localPosition;
             counter.transform.localPosition = new Vector3(pos.x + 50f, -50f, pos.z);
-            textMesh = counter.GetComponentInChildren<TextMeshProUGUI>();
+            textMesh = counter.GetComponentInChildren<TextMeshProUGUI>(true);
+            if (!textMesh)
+            {
+                Object.Destroy(counter);
+                counter = null;
+                return;
+            }
 
             switch (PlanetModBase.offset.Value)
             {
